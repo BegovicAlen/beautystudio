@@ -153,5 +153,5 @@ public sealed class ReservationService(BeautyStudioDbContext db, IHttpContextAcc
     }
 
     private Guid UserId() => Guid.Parse(http.HttpContext!.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-    private void RequireStaff() { if (!http.HttpContext!.User.IsInRole("Admin") && !http.HttpContext.User.IsInRole("Owner")) throw new UnauthorizedException("Ova akcija zahtijeva vlasničku ili administratorsku ulogu."); }
+    private void RequireStaff() { if (!http.HttpContext!.User.IsInRole(RoleNames.Admin) && !http.HttpContext.User.IsInRole(RoleNames.Owner)) throw new UnauthorizedException("Ova akcija zahtijeva vlasničku ili administratorsku ulogu."); }
 }

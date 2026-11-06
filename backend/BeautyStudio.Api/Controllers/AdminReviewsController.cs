@@ -1,3 +1,4 @@
+using BeautyStudio.Api.Domain;
 using BeautyStudio.Api.Contracts.Reviews;
 using BeautyStudio.Api.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -7,7 +8,7 @@ namespace BeautyStudio.Api.Controllers;
 
 [ApiController]
 [Route("api/admin/reviews")]
-[Authorize(Roles = "Admin,Owner")]
+[Authorize(Roles = RoleNames.Staff)]
 public sealed class AdminReviewsController(ListQueryService queries) : ControllerBase
 {
     [HttpGet("summary")]

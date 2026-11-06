@@ -1,3 +1,4 @@
+using BeautyStudio.Api.Domain;
 using BeautyStudio.Api.Contracts.Administration;
 using BeautyStudio.Api.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -8,7 +9,7 @@ namespace BeautyStudio.Api.Controllers;
 
 [ApiController]
 [Route("api/admin")]
-[Authorize(Roles = "Admin")]
+[Authorize(Roles = RoleNames.Admin)]
 public sealed class AdministrationController(AdministrationService service, ListQueryService queries) : ControllerBase
 {
     [HttpGet("services")] public Task<PagedResponse<ManagedServiceResponse>> Services([FromQuery] ListQuery q, CancellationToken cancellationToken) => queries.ServicesAsync(q, true, cancellationToken);

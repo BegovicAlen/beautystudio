@@ -1,3 +1,4 @@
+using BeautyStudio.Api.Domain;
 using BeautyStudio.Api.Contracts.Content;
 using BeautyStudio.Api.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -7,7 +8,7 @@ namespace BeautyStudio.Api.Controllers;
 
 [ApiController]
 [Route("api/admin/content")]
-[Authorize(Roles = "Admin,Owner")]
+[Authorize(Roles = RoleNames.Staff)]
 public sealed class ContentManagementController(ContentManagementService service, ListQueryService queries) : ControllerBase
 {
     [HttpPost("uploads/images")]

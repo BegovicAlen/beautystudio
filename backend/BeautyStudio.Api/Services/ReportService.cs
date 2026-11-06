@@ -93,7 +93,7 @@ public sealed class ReportService(BeautyStudioDbContext db)
     {
         var id = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
         var item = await db.Payments.AsNoTracking().Include(x => x.Transactions).Include(x => x.Reservation).ThenInclude(x => x.User).Include(x => x.Reservation).ThenInclude(x => x.Service).SingleOrDefaultAsync(x => x.ReservationId == reservationId, ct) ?? throw new NotFoundException("Potvrda plaćanja nije pronađena.");
-        if (item.Reservation.UserId != id && !user.IsInRole("Admin") && !user.IsInRole("Owner")) throw new NotFoundException("Potvrda plaćanja nije pronađena.");
+        if (item.Reservation.UserId != id && !user.IsInRole(RoleNames.Admin) && !user.IsInRole(RoleNames.Owner)) throw new NotFoundException("Potvrda plaćanja nije pronađena.");
         if (item.PaidAtUtc == null) throw new BusinessException("Potvrda je dostupna nakon uspješne naplate.");
         return Document.Create(d => d.Page(p => {
             p.Margin(40); p.Header().Text("BeautyStudio - Potvrda plaćanja").FontSize(22).SemiBold();

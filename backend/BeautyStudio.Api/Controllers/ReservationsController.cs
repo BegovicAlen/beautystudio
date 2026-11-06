@@ -21,21 +21,21 @@ public sealed class ReservationsController(IReservationService service, ListQuer
     public Task<PagedResponse<ReservationResponse>> Mine([FromQuery] ListQuery q, CancellationToken cancellationToken) => queries.MineAsync(q, cancellationToken);
 
     [HttpGet]
-    [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Roles = RoleNames.Staff)]
     public Task<PagedResponse<StaffReservationResponse>> Management([FromQuery] ListQuery q, CancellationToken cancellationToken) => queries.ReservationsAsync(q, cancellationToken);
 
     [HttpGet("clients/{clientId:guid}/history")]
-    [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Roles = RoleNames.Staff)]
     public Task<ClientReservationHistoryResponse> ClientHistory(Guid clientId, [FromQuery] ListQuery q, CancellationToken cancellationToken) => service.GetClientHistoryAsync(clientId, cancellationToken, q);
 
     [HttpGet("{id:guid}/history")]
-    [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Roles = RoleNames.Staff)]
     public Task<PagedResponse<ReservationHistoryResponse>> History(Guid id, [FromQuery] ListQuery q, CancellationToken cancellationToken) => queries.HistoryAsync(id, q, cancellationToken);
 
     [HttpPost("{id:guid}/cancel")]
     public Task<ReservationResponse> Cancel(Guid id, ChangeReservationStatusRequest request, CancellationToken cancellationToken) => service.CancelMineAsync(id, request.Reason, cancellationToken);
 
     [HttpPost("{id:guid}/status")]
-    [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Roles = RoleNames.Staff)]
     public Task<ReservationResponse> ChangeStatus(Guid id, ChangeReservationStatusRequest request, CancellationToken cancellationToken) => service.ChangeStatusAsync(id, request, cancellationToken);
 }

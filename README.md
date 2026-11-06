@@ -2,33 +2,41 @@
 
 BeautyStudio je Flutter aplikacija za Android i Windows, s ASP.NET Core API-jem, SQL Server bazom, RabbitMQ brokerom i odvojenim workerom za obavijesti u aplikaciji.
 
-## Local backend stack
+## Pokretanje backenda
 
-1. Copy `backend/.env.example` to `backend/.env`.
-2. Replace every example password and `JWT_KEY`.
-3. Start Docker Desktop, then run this command from the `backend` folder:
+1. U folderu `backend` raspakovati `.env-tajne.zip` (šifra je dostavljena kroz DLWMS). Arhiva sadrži `.env` koji se raspakuje u isti folder `backend`.
+2. Pokrenuti Docker Desktop, pa iz foldera `backend` izvršiti:
 
 ```powershell
 docker compose up --build
 ```
 
-The API starts at `http://localhost:5000`; its health endpoint is `http://localhost:5000/health`. Startup applies the EF Core migrations and seeds the service catalogue and test users.
+API je dostupan na `http://localhost:5000`, a provjera rada na `http://localhost:5000/health`. Pri pokretanju se automatski primjenjuju EF Core migracije i upisuju testni podaci.
 
-Compose pokreće četiri servisa: `api`, `worker`, `rabbitmq`, `sqlserver`. Baza, RabbitMQ i upload slike koriste trajne Docker volumene. `SEED_DEMO_DATA=true` priprema demonstracijske korisnike i, u praznoj bazi rezervacija, termine, recenzije i naplate na mjestu. Postojeći korisnički podaci se čuvaju. Demo računi služe za lokalni pregled rada.
+Compose pokreće četiri servisa: `api`, `worker`, `rabbitmq`, `sqlserver`. Baza, RabbitMQ i upload slike koriste trajne Docker volumene. `SEED_DEMO_DATA=true` priprema demonstracijske korisnike i, u praznoj bazi rezervacija, termine, recenzije i naplate na mjestu. Postojeći korisnički podaci se čuvaju.
 
-## Seeded accounts
+Za vlastitu konfiguraciju umjesto arhive može se kopirati `backend/.env.example` u `backend/.env` i zamijeniti primjere lozinki i `JWT_KEY`.
 
-| Username | Password | Role |
-| --- | --- | --- |
-| `desktop` | `test` | Owner |
-| `mobile` | `test` | Client |
-| `admin` | `test` | Admin |
+## Pokretanje desktop i mobilne aplikacije
 
-The login endpoint accepts either username or email: `POST /api/auth/login` with `usernameOrEmail` and `password`.
+Gotovi build fajlovi nalaze se u prilogu GitHub Release-a (ZIP `fit-build-GGGG-MM-DD.zip`), a ne u Git historiji repozitorija.
 
-## Flutter connection
+- **Windows:** raspakovati ZIP i pokrenuti `beautystudio_aplikacija/build/windows/x64/runner/Release/beautystudio_aplikacija.exe`. Folder sadrži sve potrebne DLL-ove (uključujući Visual C++ runtime) i folder `data`, pa Flutter nije potrebno instalirati. API adresa je `http://localhost:5000`.
+- **Android:** u Android emulatoru (AVD) obrisati staru verziju aplikacije, prevući `beautystudio_aplikacija/build/app/outputs/flutter-apk/app-release.apk` u emulator i pokrenuti aplikaciju. API adresa je `http://10.0.2.2:5000`.
 
-After the backend health endpoint works, run Flutter with the environment-specific API address:
+## Korisnički podaci za pristup
+
+| Kontekst | Korisničko ime | Lozinka | Uloga |
+| --- | --- | --- | --- |
+| Desktop verzija | `desktop` | `test` | Owner (vlasnik salona) |
+| Mobilna verzija | `mobile` | `test` | Client |
+| Desktop – administrator | `admin` | `test` | Admin |
+
+Prijava prihvata korisničko ime ili email: `POST /api/auth/login` sa `usernameOrEmail` i `password` u body-ju.
+
+## Pokretanje iz izvornog koda
+
+Nakon što backend radi, Flutter se pokreće s adresom API-ja za odgovarajuće okruženje:
 
 ```powershell
 # Android emulator
@@ -38,7 +46,7 @@ flutter run --dart-define=API_BASE_URL=http://10.0.2.2:5000
 flutter run -d windows --dart-define=API_BASE_URL=http://localhost:5000
 ```
 
-Do not commit `backend/.env`; it is intentionally ignored. The committed `.env.example` files are the configuration templates.
+Fajl `backend/.env` se ne postavlja na Git. Fajlovi `.env.example` su predlošci konfiguracije.
 
 ## Funkcionalnosti i uloge
 
@@ -85,8 +93,8 @@ APK izlaz je `build/app/outputs/flutter-apk/app-release.apk`. Windows zahtijeva 
 
 ## Predaja
 
-Dokumentacija algoritma: `recommender-dokumentacija.md`. Build ZIP u `output` sadrži APK i puni Windows folder. Tajni `.env` nije dio build ZIP-a; lokalna AES arhiva `backend/.env-tajne.zip` priprema se odvojeno, a nasumična šifra se čuva lokalno u `tmp/audit/env-archive-password.txt` i dostavlja nastavniku kroz predviđeni kanal. Ne postavljati tu šifru zajedno s arhivom.
+Dokumentacija sistema preporuke: `recommender-dokumentacija.md`.
 
-Za konačnu predaju treba odabrati javni GitHub repozitorij, uključiti immutable releases, postaviti provjereni ZIP u draft release, objaviti ga i dostaviti tačan tag link na DLWMS.
+Build ZIP (`fit-build-GGGG-MM-DD.zip`) sadrži APK i kompletan Windows `Release` folder i postavlja se isključivo kao prilog GitHub Release-a. U release se ne postavlja `.env`; u repozitoriju se nalazi samo šifrovana arhiva `backend/.env-tajne.zip`, a šifra se dostavlja kroz DLWMS.
 
-Za ponovljivo pakovanje build fajlova pokrenuti `./scripts/prepare-release.ps1 -ReleaseDate YYYY-MM-DD`. Nova demo instalacija priprema račune iz tabele iznad i primjere sadržaja potrebne za pregled funkcionalnosti.
+Build ZIP se lokalno priprema skriptom `./scripts/prepare-release.ps1 -ReleaseDate GGGG-MM-DD`.

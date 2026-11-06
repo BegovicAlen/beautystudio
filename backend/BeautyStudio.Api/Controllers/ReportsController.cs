@@ -1,3 +1,4 @@
+using BeautyStudio.Api.Domain;
 using BeautyStudio.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -6,7 +7,7 @@ namespace BeautyStudio.Api.Controllers;
 
 [ApiController]
 [Route("api/reports")]
-[Authorize(Roles = "Admin,Owner")]
+[Authorize(Roles = RoleNames.Staff)]
 public sealed class ReportsController(ReportService service) : ControllerBase
 {
     [HttpGet("reservations")]

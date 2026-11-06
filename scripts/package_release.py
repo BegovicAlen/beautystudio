@@ -50,7 +50,7 @@ with zipfile.ZipFile(source_zip,'w',zipfile.ZIP_DEFLATED) as z:
         for name in files:
             f=Path(directory)/name; rel=f.relative_to(root)
             if rel.parent == Path('.') and f.suffix.lower() in {'.pdf','.docx'}: continue
-            if f.name in {'.env','.env-tajne.zip','.flutter-plugins-dependencies','local.properties'} or f.name.startswith('flutter_') or f.suffix in {'.iml','.user','.pyc'}: continue
+            if f.name in {'.env','.env-tajne.zip','.flutter-plugins-dependencies','local.properties'} or f.name == 'flutter_export_environment.sh' or f.suffix in {'.iml','.user','.pyc'}: continue
             z.write(f,rel.as_posix())
     z.write(archive,'backend/.env-tajne.zip')
 with zipfile.ZipFile(source_zip) as z:
