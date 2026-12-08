@@ -4,6 +4,9 @@ import 'package:file_picker/file_picker.dart';
 import 'form_support.dart';
 import 'services/beauty_studio_api.dart';
 
+/// Maksimalna dužina URL-a slike – usklađeno s GalleryItem.ImageUrl (HasMaxLength(2048)) na serveru.
+const imageUrlMaxLength = 2048;
+
 class ContentEditorPage extends StatefulWidget {
   const ContentEditorPage({super.key, required this.token});
   final String token;
@@ -167,11 +170,17 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
                     controller: image,
                     validator: (v) {
                       if (bytes != null) return null;
-                      if ((v ?? '').trim().isEmpty) {
+                      final url = (v ?? '').trim();
+                      if (url.isEmpty) {
                         return 'Odaberite sliku ili unesite URL.';
                       }
-                      return v!.startsWith('/uploads/') ||
-                              Uri.tryParse(v)?.hasScheme == true
+                      // Ista granica kao kolona ImageUrl u bazi (2048 znakova);
+                      // provjerava se prije pokušaja spremanja.
+                      if (!isBlog && url.length > imageUrlMaxLength) {
+                        return 'URL slike može imati najviše $imageUrlMaxLength znakova (trenutno ${url.length}).';
+                      }
+                      return url.startsWith('/uploads/') ||
+                              Uri.tryParse(url)?.hasScheme == true
                           ? null
                           : 'Unesite validan URL slike.';
                     },

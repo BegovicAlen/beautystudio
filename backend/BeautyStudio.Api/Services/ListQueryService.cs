@@ -105,18 +105,28 @@ public sealed class ListQueryService(BeautyStudioDbContext db, IHttpContextAcces
         var source = db.Reservations.AsNoTracking().Include(x => x.Service).Include(x => x.User).AsQueryable();
         if (!string.IsNullOrWhiteSpace(q.Search)) source = source.Where(x => x.Service.Name.Contains(q.Search) || x.User.FirstName.Contains(q.Search) || x.User.LastName.Contains(q.Search) || x.User.Email.Contains(q.Search));
         if (!string.IsNullOrWhiteSpace(q.Status)) { if (!Enum.TryParse<ReservationStatus>(q.Status, true, out var status)) throw new BusinessException("Status rezervacije nije validan."); source = source.Where(x => x.Status == status); }
+        // Grupa statusa (aktivne / završene) primjenjuje se u serverskom upitu.
+        var group = ReservationRules.StatusGroup(q.StatusGroup);
+        if (group == ReservationRules.ActiveStatuses) source = source.Where(x => x.Status == ReservationStatus.Pending || x.Status == ReservationStatus.Confirmed);
+        else if (group == ReservationRules.FinishedStatuses) source = source.Where(x => x.Status == ReservationStatus.Completed || x.Status == ReservationStatus.Cancelled);
         if (q.From.HasValue) { var start = Utc(q.From.Value); source = source.Where(x => x.StartAtUtc >= start); }
         if (q.To.HasValue) { var end = Utc(q.To.Value.AddDays(1)); source = source.Where(x => x.StartAtUtc < end); }
-        return source.OrderByDescending(x => x.CreatedAtUtc).ThenBy(x => x.Id);
+        return source;
     }
     public async Task<PagedResponse<ReservationResponse>> MineAsync(ListQuery q, CancellationToken ct)
     {
-        var page = await ReservationQuery(q).Where(x => x.UserId == UserId()).PageAsync(q, ct);
+        var id = UserId();
+        var source = ReservationQuery(q).Where(x => x.UserId == id);
+        // Aktivne rezervacije: najbliži termin prvi; završene: najnoviji termin prvi.
+        var ordered = string.Equals(q.StatusGroup, "active", StringComparison.OrdinalIgnoreCase)
+            ? source.OrderBy(x => x.StartAtUtc).ThenBy(x => x.Id)
+            : source.OrderByDescending(x => x.StartAtUtc).ThenBy(x => x.Id);
+        var page = await ordered.PageAsync(q, ct);
         return new PagedResponse<ReservationResponse>(page.Total, page.Page, page.PageSize, await reservations.ClientResponsesAsync(page.Items, ct));
     }
     public async Task<PagedResponse<StaffReservationResponse>> ReservationsAsync(ListQuery q, CancellationToken ct)
     {
-        var page = await ReservationQuery(q).PageAsync(q, ct);
+        var page = await ReservationQuery(q).OrderByDescending(x => x.CreatedAtUtc).ThenBy(x => x.Id).PageAsync(q, ct);
         return new PagedResponse<StaffReservationResponse>(page.Total, page.Page, page.PageSize, await reservations.StaffResponsesAsync(page.Items, ct));
     }
     public Task<PagedResponse<ReservationHistoryResponse>> HistoryAsync(Guid id, ListQuery q, CancellationToken ct)

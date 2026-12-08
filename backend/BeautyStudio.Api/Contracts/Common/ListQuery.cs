@@ -12,6 +12,8 @@ public sealed class ListQuery
     public string? Status { get; set; }
     public DateOnly? From { get; set; }
     public DateOnly? To { get; set; }
+    // Grupa statusa rezervacija: "active" (Na čekanju, Potvrđeno) ili "finished" (Završeno, Otkazano).
+    public string? StatusGroup { get; set; }
 }
 
 public static class Paging

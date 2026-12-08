@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:async';
+import 'page_controls.dart';
 import 'payments_page.dart';
 
 import 'package:flutter/material.dart';
@@ -24,7 +25,10 @@ class _ReportsPageState extends State<ReportsPage> {
   String _search = '';
   String? _status;
   Timer? _searchTimer;
-  late Future<List<PaymentRecord>> _payments;
+  var _page = 1;
+  late Future<PagedResult<PaymentRecord>> _payments;
+  // Zbir za period dolazi iz API-ja (isti obračun kao PDF izvještaj plaćanja).
+  late Future<PaymentSummary> _summary;
 
   @override
   void initState() {
@@ -33,15 +37,21 @@ class _ReportsPageState extends State<ReportsPage> {
     _from = DateTime(now.year, now.month, 1);
     _to = DateTime(now.year, now.month, now.day);
     _payments = _loadPayments();
+    _summary = _loadSummary();
   }
 
-  Future<List<PaymentRecord>> _loadPayments() => BeautyStudioApi.paymentRecords(
-    widget.token,
-    search: _search,
-    status: _status,
-    from: _from,
-    to: _to,
-  );
+  Future<PaymentSummary> _loadSummary() =>
+      BeautyStudioApi.paymentSummary(widget.token, _from, _to);
+
+  Future<PagedResult<PaymentRecord>> _loadPayments() =>
+      BeautyStudioApi.paymentRecords(
+        widget.token,
+        page: _page,
+        search: _search,
+        status: _status,
+        from: _from,
+        to: _to,
+      );
   @override
   void dispose() {
     _searchTimer?.cancel();
@@ -63,7 +73,9 @@ class _ReportsPageState extends State<ReportsPage> {
       } else {
         _to = selected;
       }
+      _page = 1;
       _payments = _loadPayments();
+      _summary = _loadSummary();
     });
   }
 
@@ -176,7 +188,7 @@ class _ReportsPageState extends State<ReportsPage> {
         icon: Icons.payments_outlined,
         title: 'Izvještaj plaćanja',
         description:
-            'Stripe test evidencija plaćanja, iznosi, statusi i povezane rezervacije.',
+            'Naplate, povrati i neto iznos za odabrani period, uz pojedinačne transakcije.',
         busy: _busyReport == 'payments',
         onDownload: () => _download('payments'),
         onPrint: () => _download('payments', print: true),
@@ -187,7 +199,12 @@ class _ReportsPageState extends State<ReportsPage> {
           _search = v;
           _searchTimer?.cancel();
           _searchTimer = Timer(const Duration(milliseconds: 300), () {
-            if (mounted) setState(() => _payments = _loadPayments());
+            if (mounted) {
+              setState(() {
+                _page = 1;
+                _payments = _loadPayments();
+              });
+            }
           });
         },
         decoration: const InputDecoration(
@@ -217,6 +234,7 @@ class _ReportsPageState extends State<ReportsPage> {
         ],
         onChanged: (v) => setState(() {
           _status = v;
+          _page = 1;
           _payments = _loadPayments();
         }),
         decoration: const InputDecoration(labelText: 'Status plaćanja'),
@@ -227,7 +245,55 @@ class _ReportsPageState extends State<ReportsPage> {
         style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800),
       ),
       const SizedBox(height: 8),
-      FutureBuilder<List<PaymentRecord>>(
+      FutureBuilder<PaymentSummary>(
+        future: _summary,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const LinearProgressIndicator();
+          }
+          if (snapshot.hasError) {
+            return const Text('Zbir plaćanja trenutno nije dostupan.');
+          }
+          final s = snapshot.data!;
+          final currency = s.currency.toUpperCase();
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Period ${_date(_from)} – ${_date(_to)} (isti obračun kao PDF izvještaj)',
+                    style: const TextStyle(color: Color(0xff777777)),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 28,
+                    runSpacing: 10,
+                    children: [
+                      _SummaryValue(
+                        label: 'Naplate (${s.chargeCount})',
+                        value: '${s.charges.toStringAsFixed(2)} $currency',
+                      ),
+                      _SummaryValue(
+                        label: 'Povrati (${s.refundCount})',
+                        value: '-${s.refunds.toStringAsFixed(2)} $currency',
+                      ),
+                      _SummaryValue(
+                        label: 'Neto',
+                        value: '${s.net.toStringAsFixed(2)} $currency',
+                        highlight: true,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+      const SizedBox(height: 8),
+      FutureBuilder<PagedResult<PaymentRecord>>(
         future: _payments,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
@@ -236,30 +302,14 @@ class _ReportsPageState extends State<ReportsPage> {
           if (snapshot.hasError) {
             return const Text('Evidencija plaćanja trenutno nije dostupna.');
           }
-          final items = snapshot.data!;
+          final result = snapshot.data!;
+          final items = result.items;
           if (items.isEmpty) {
             return const Text('Još nema evidentiranih plaćanja.');
           }
-          final paid = items
-              .where((x) => x.status == 'Paid')
-              .fold<num>(0, (sum, x) => sum + x.amount);
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Card(
-                child: ListTile(
-                  leading: const Icon(
-                    Icons.account_balance_wallet_outlined,
-                    color: _pink,
-                  ),
-                  title: Text(
-                    'Ukupno potvrđeno: ${paid.toStringAsFixed(2)} BAM',
-                  ),
-                  subtitle: Text(
-                    '${items.where((x) => x.status == 'Paid').length} plaćenih od ${items.length} evidentiranih zapisa',
-                  ),
-                ),
-              ),
               ...items.map(
                 (item) => Card(
                   child: ListTile(
@@ -284,9 +334,43 @@ class _ReportsPageState extends State<ReportsPage> {
                   ),
                 ),
               ),
+              PageControls(
+                page: result.page,
+                pageCount: result.pageCount,
+                total: result.total,
+                onPage: (page) => setState(() {
+                  _page = page;
+                  _payments = _loadPayments();
+                }),
+              ),
             ],
           );
         },
+      ),
+    ],
+  );
+}
+
+class _SummaryValue extends StatelessWidget {
+  const _SummaryValue({
+    required this.label,
+    required this.value,
+    this.highlight = false,
+  });
+  final String label, value;
+  final bool highlight;
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label, style: const TextStyle(color: Color(0xff777777))),
+      Text(
+        value,
+        style: TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.w800,
+          color: highlight ? _pink : null,
+        ),
       ),
     ],
   );

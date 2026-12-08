@@ -20,5 +20,8 @@ public sealed class AppConfiguration
     public string PaymentAppScheme { get; } = Environment.GetEnvironmentVariable("PAYMENT_APP_SCHEME") ?? "beautystudio";
     public string Currency { get; } = Environment.GetEnvironmentVariable("PAYMENT_CURRENCY") ?? "bam";
     public string TimeZone { get; } = Environment.GetEnvironmentVariable("STUDIO_TIME_ZONE") ?? "Europe/Zagreb";
+    // Rok (u minutama od kreiranja rezervacije) u kojem klijent mora završiti kartično plaćanje; nakon isteka termin se oslobađa.
+    public int PaymentDeadlineMinutes { get; } = int.TryParse(Environment.GetEnvironmentVariable("PAYMENT_DEADLINE_MINUTES"), out var deadline) && deadline > 0 ? deadline : 30;
+    public TimeZoneInfo StudioTimeZone => TimeZoneInfo.FindSystemTimeZoneById(TimeZone);
     private static string Required(string key) => Environment.GetEnvironmentVariable(key) ?? throw new InvalidOperationException($"Konfiguracija {key} nije postavljena.");
 }

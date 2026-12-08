@@ -10,7 +10,7 @@ public sealed class ContentManagementService(BeautyStudioDbContext db)
 {
     public async Task<GalleryItemResponse> CreateGalleryAsync(UpsertGalleryItemRequest request, CancellationToken cancellationToken)
     {
-        Validate(request.Title, request.ImageUrl);
+        GalleryImageUrl(request.Title, request.ImageUrl);
         var description = GalleryDescription(request.Description);
         var category = await CategoryAsync(request.CategoryId, cancellationToken);
         var item = new GalleryItem { Id = Guid.NewGuid(), Title = request.Title.Trim(), Description = description, ImageUrl = request.ImageUrl.Trim(), CategoryId = category.Id, IsActive = request.IsActive };
@@ -19,7 +19,7 @@ public sealed class ContentManagementService(BeautyStudioDbContext db)
 
     public async Task<GalleryItemResponse> UpdateGalleryAsync(Guid id, UpsertGalleryItemRequest request, CancellationToken cancellationToken)
     {
-        Validate(request.Title, request.ImageUrl);
+        GalleryImageUrl(request.Title, request.ImageUrl);
         var description = GalleryDescription(request.Description);
         var category = await CategoryAsync(request.CategoryId, cancellationToken);
         var item = await db.GalleryItems.SingleOrDefaultAsync(item => item.Id == id, cancellationToken) ?? throw new NotFoundException("Stavka galerije nije pronađena.");
@@ -42,6 +42,16 @@ public sealed class ContentManagementService(BeautyStudioDbContext db)
         var category = await CategoryAsync(request.CategoryId, cancellationToken);
         post.Title = request.Title.Trim(); post.Content = request.Content.Trim(); post.CategoryId = category.Id; post.ImageUrl = string.IsNullOrWhiteSpace(request.ImageUrl) ? null : request.ImageUrl.Trim(); post.IsPublished = request.IsPublished;
         await db.SaveChangesAsync(cancellationToken); return new BlogPostResponse(post.Id, post.Title, post.Content, post.ImageUrl, post.PublishedAtUtc, post.CategoryId, category.Name);
+    }
+
+    // Ista granica kao kolona GalleryItem.ImageUrl u BeautyStudioDbContext (HasMaxLength(2048)).
+    public const int ImageUrlMaxLength = 2048;
+    // Galerija: naslov do 150 znakova, URL slike do 2048 znakova (ranije je URL prolazio kroz opću granicu od 10.000).
+    private static void GalleryImageUrl(string title, string imageUrl)
+    {
+        if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(imageUrl)) throw new BusinessException("Naslov i URL slike moraju biti popunjeni.");
+        InputValidation.Text(title, "Naslov", 150);
+        if (imageUrl.Trim().Length > ImageUrlMaxLength) throw new BusinessException($"URL slike može sadržavati najviše {ImageUrlMaxLength} znakova.");
     }
 
     private static string GalleryDescription(string? value)

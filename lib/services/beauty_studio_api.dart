@@ -92,6 +92,9 @@ class ReservationRecord {
     this.paidAmount = 0,
     this.remainingAmount = 0,
     this.currency = 'bam',
+    this.canCancel = false,
+    this.hasPaymentAttempt = false,
+    this.paymentDueAtUtc,
   });
   final String id, serviceName, paymentMethod, status, paymentStatus, currency;
   final String statusDisplayName;
@@ -99,6 +102,18 @@ class ReservationRecord {
   final DateTime startAtUtc, endAtUtc;
   final bool isPaid, hasReview;
   final num totalAmount, paidAmount, remainingAmount;
+
+  /// Server pravilo: aktivna rezervacija čiji tretman još nije počeo.
+  final bool canCancel;
+
+  /// Postoji Stripe Checkout sesija (pokušaj plaćanja) za ovu rezervaciju.
+  final bool hasPaymentAttempt;
+
+  /// Rok do kojeg kartično plaćanje mora biti završeno, inače se termin oslobađa.
+  final DateTime? paymentDueAtUtc;
+
+  /// Isto pravilo kao na serveru; vrijeme se provjerava i lokalno jer se lista osvježava periodično.
+  bool get clientCanCancel => canCancel && startAtUtc.isAfter(DateTime.now());
   factory ReservationRecord.fromJson(Map<String, dynamic> j) =>
       ReservationRecord(
         id: j['id'] as String,
@@ -116,7 +131,74 @@ class ReservationRecord {
         paidAmount: j['paidAmount'] as num? ?? 0,
         remainingAmount: j['remainingAmount'] as num? ?? 0,
         currency: j['currency'] as String? ?? 'bam',
+        canCancel: j['canCancel'] as bool? ?? false,
+        hasPaymentAttempt: j['hasPaymentAttempt'] as bool? ?? false,
+        paymentDueAtUtc: DateTime.tryParse(
+          j['paymentDueAtUtc'] as String? ?? '',
+        )?.toLocal(),
       );
+}
+
+/// Jedna stranica rezultata kako je vraća server (stranica, veličina, ukupan broj).
+class PagedResult<T> {
+  const PagedResult({
+    required this.items,
+    required this.total,
+    required this.page,
+    required this.pageSize,
+  });
+  final List<T> items;
+  final int total, page, pageSize;
+  int get pageCount => total == 0 ? 1 : (total + pageSize - 1) ~/ pageSize;
+  factory PagedResult.fromJson(
+    Map<String, dynamic> j,
+    T Function(Map<String, dynamic>) map,
+  ) => PagedResult(
+    items: (j['items'] as List).cast<Map<String, dynamic>>().map(map).toList(),
+    total: j['total'] as int,
+    page: j['page'] as int,
+    pageSize: j['pageSize'] as int,
+  );
+}
+
+/// Ponuđeni početak termina; zauzeti i prošli termini dolaze kao nedostupni.
+class AvailabilitySlot {
+  const AvailabilitySlot({
+    required this.startAt,
+    required this.isAvailable,
+    required this.status,
+  });
+  final DateTime startAt;
+  final bool isAvailable;
+  final String status;
+  factory AvailabilitySlot.fromJson(Map<String, dynamic> j) => AvailabilitySlot(
+    startAt: DateTime.parse(j['startAtUtc'] as String).toLocal(),
+    isAvailable: j['isAvailable'] as bool,
+    status: j['status'] as String,
+  );
+}
+
+/// Zajednički obračun plaćanja za period (isti kao u PDF izvještaju).
+class PaymentSummary {
+  const PaymentSummary({
+    required this.charges,
+    required this.refunds,
+    required this.net,
+    required this.chargeCount,
+    required this.refundCount,
+    required this.currency,
+  });
+  final num charges, refunds, net;
+  final int chargeCount, refundCount;
+  final String currency;
+  factory PaymentSummary.fromJson(Map<String, dynamic> j) => PaymentSummary(
+    charges: j['charges'] as num,
+    refunds: j['refunds'] as num,
+    net: j['net'] as num,
+    chargeCount: j['chargeCount'] as int,
+    refundCount: j['refundCount'] as int,
+    currency: j['currency'] as String,
+  );
 }
 
 class StaffReservationRecord extends ReservationRecord {
@@ -1074,16 +1156,25 @@ class BeautyStudioApi {
         )
         as Map<String, dynamic>,
   );
-  static Future<List<PaymentRecord>> paymentRecords(
+
+  /// Jedna stranica evidencije plaćanja; pretraga, status i period filtriraju se na serveru.
+  static Future<PagedResult<PaymentRecord>> paymentRecords(
     String token, {
+    int page = 1,
+    int pageSize = 20,
     String? search,
     String? status,
     DateTime? from,
     DateTime? to,
-  }) async => (await _items(
-    '/api/payments?search=${Uri.encodeQueryComponent(search ?? "")}${status == null ? "" : "&status=$status"}${from == null ? "" : "&from=${_dateQuery(from)}"}${to == null ? "" : "&to=${_dateQuery(to)}"}',
-    token: token,
-  )).map(PaymentRecord.fromJson).toList();
+  }) async => PagedResult.fromJson(
+    await _request(
+          'GET',
+          '/api/payments?${_query({'page': '$page', 'pageSize': '$pageSize', 'search': search?.trim(), 'status': status, 'from': from == null ? null : _dateQuery(from), 'to': to == null ? null : _dateQuery(to)})}',
+          token: token,
+        )
+        as Map<String, dynamic>,
+    PaymentRecord.fromJson,
+  );
 
   static Future<UserProfile> profile(String token) async {
     final json = await _request('GET', '/api/profile', token: token);
@@ -1138,28 +1229,47 @@ class BeautyStudioApi {
     return ReservationRecord.fromJson(json);
   }
 
-  static Future<List<DateTime>> availableSlots(
+  /// Svi ponuđeni termini za dan, uključujući zauzete (isAvailable = false).
+  static Future<List<AvailabilitySlot>> availableSlots(
     String token,
     int serviceId,
     DateTime date,
   ) async {
-    final value =
-        '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
     final json = await _request(
       'GET',
-      '/api/reservations/availability?serviceId=$serviceId&date=$value',
+      '/api/reservations/availability?serviceId=$serviceId&date=${_dateQuery(date)}',
       token: token,
     );
-    return ((json as Map<String, dynamic>)['availableStartAtUtc'] as List)
-        .map((item) => DateTime.parse(item as String).toLocal())
+    return ((json as Map<String, dynamic>)['slots'] as List)
+        .cast<Map<String, dynamic>>()
+        .map(AvailabilitySlot.fromJson)
         .toList();
   }
 
-  static Future<List<ReservationRecord>> myReservations(String token) async =>
-      (await _items(
-        '/api/reservations/mine',
-        token: token,
-      )).map(ReservationRecord.fromJson).toList();
+  /// Jedna stranica vlastitih rezervacija; grupa statusa ('active' ili
+  /// 'finished') primjenjuje se u serverskom upitu.
+  static Future<PagedResult<ReservationRecord>> myReservations(
+    String token, {
+    required String statusGroup,
+    int page = 1,
+    int pageSize = 10,
+  }) async => PagedResult.fromJson(
+    await _request(
+          'GET',
+          '/api/reservations/mine?${_query({'statusGroup': statusGroup, 'page': '$page', 'pageSize': '$pageSize'})}',
+          token: token,
+        )
+        as Map<String, dynamic>,
+    ReservationRecord.fromJson,
+  );
+
+  static String _query(Map<String, String?> values) => Uri(
+    queryParameters: {
+      for (final entry in values.entries)
+        if (entry.value != null && entry.value!.isNotEmpty)
+          entry.key: entry.value!,
+    },
+  ).query;
 
   static Future<ReservationRecord> cancelReservation(
     String token,
@@ -1175,12 +1285,24 @@ class BeautyStudioApi {
     return ReservationRecord.fromJson(json);
   }
 
-  static Future<List<StaffReservationRecord>> staffReservations(
-    String token,
-  ) async => (await _items(
-    '/api/reservations',
-    token: token,
-  )).map(StaffReservationRecord.fromJson).toList();
+  /// Jedna stranica rezervacija za osoblje. Stranica, pretraga, status i datum
+  /// šalju se API-ju, a filtriranje i straničenje radi server.
+  static Future<PagedResult<StaffReservationRecord>> staffReservations(
+    String token, {
+    int page = 1,
+    int pageSize = 20,
+    String? search,
+    String? status,
+    DateTime? date,
+  }) async => PagedResult.fromJson(
+    await _request(
+          'GET',
+          '/api/reservations?${_query({'page': '$page', 'pageSize': '$pageSize', 'search': search?.trim(), 'status': status, 'from': date == null ? null : _dateQuery(date), 'to': date == null ? null : _dateQuery(date)})}',
+          token: token,
+        )
+        as Map<String, dynamic>,
+    StaffReservationRecord.fromJson,
+  );
 
   static Future<ClientReservationHistory> clientReservationHistory(
     String token,
@@ -1407,6 +1529,7 @@ class BeautyStudioApi {
       token: token,
       body: {
         'title': title,
+        'description': description,
         'imageUrl': imageUrl,
         'categoryId': categoryId,
         'isActive': isActive,
@@ -1430,6 +1553,7 @@ class BeautyStudioApi {
       token: token,
       body: {
         'title': title,
+        'description': description,
         'imageUrl': imageUrl,
         'categoryId': categoryId,
         'isActive': isActive,
@@ -1708,6 +1832,21 @@ class BeautyStudioApi {
     token,
     '/api/reports/popular-services?from=${_dateQuery(from)}&to=${_dateQuery(to)}',
   );
+
+  /// Naplate, povrati i neto za period – isti obračun koji koristi PDF izvještaj plaćanja.
+  static Future<PaymentSummary> paymentSummary(
+    String token,
+    DateTime from,
+    DateTime to,
+  ) async => PaymentSummary.fromJson(
+    await _request(
+          'GET',
+          '/api/reports/payments/summary?from=${_dateQuery(from)}&to=${_dateQuery(to)}',
+          token: token,
+        )
+        as Map<String, dynamic>,
+  );
+
   static Future<List<int>> paymentReport(
     String token,
     DateTime from,

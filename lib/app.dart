@@ -20,6 +20,7 @@ import 'help_faq_page.dart';
 import 'studio_info_page.dart';
 import 'contact_messages_page.dart';
 import 'information_management_page.dart';
+import 'page_controls.dart';
 import 'services/beauty_studio_api.dart';
 import 'services/service_catalog_api.dart';
 
@@ -122,13 +123,26 @@ class _BeautyStudioAppState extends State<BeautyStudioApp> {
   }
 
   Future<void> _signOut() async {
+    String? apiError;
     try {
       if (_session != null) await BeautyStudioApi.logout(_session!.token);
     } on ApiException catch (e) {
-      _messenger.currentState?.showSnackBar(SnackBar(content: Text(e.message)));
-      return;
+      // Greška API-ja ne smije zadržati korisnika prijavljenim: lokalna sesija se briše u svakom slučaju.
+      apiError = e.message;
+    } finally {
+      await _clearSession();
+      _navigator.currentState?.popUntil((r) => r.isFirst);
+      signInRequested.value++;
     }
-    await _clearSession();
+    if (apiError != null) {
+      _messenger.currentState?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Odjavljeni ste na ovom uređaju. Server nije potvrdio odjavu: $apiError',
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _clearSession() async {
@@ -434,9 +448,11 @@ class _StudioShellState extends State<StudioShell> with WidgetsBindingObserver {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              payment.status == 'Paid'
-                  ? 'Plaćanje je potvrđeno.'
-                  : 'Status plaćanja: ${payment.status}',
+              switch (payment.status) {
+                'Paid' => 'Plaćanje je potvrđeno.',
+                'NotStarted' => 'Plaćanje još nije pokrenuto.',
+                _ => 'Status plaćanja: ${paymentStatusLabel(payment.status)}',
+              },
             ),
           ),
         );
@@ -637,7 +653,10 @@ class _StudioShellState extends State<StudioShell> with WidgetsBindingObserver {
             if (isStaff)
               IconButton(
                 tooltip: 'Galerija i blog',
-                constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+                constraints: const BoxConstraints.tightFor(
+                  width: 40,
+                  height: 40,
+                ),
                 padding: EdgeInsets.zero,
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
@@ -1761,7 +1780,10 @@ Future<void> showReviewDetails(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(serviceName, style: const TextStyle(fontWeight: FontWeight.w700)),
+          Text(
+            serviceName,
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 12),
           Text('Klijent: ${review.clientName}'),
           Text('Ocjena: ${review.rating}/5 ★'),
@@ -1769,9 +1791,11 @@ Future<void> showReviewDetails(
           const SizedBox(height: 16),
           const Text('Komentar', style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
-          SelectableText(review.comment?.isNotEmpty == true
-              ? review.comment!
-              : 'Klijent nije ostavio komentar.'),
+          SelectableText(
+            review.comment?.isNotEmpty == true
+                ? review.comment!
+                : 'Klijent nije ostavio komentar.',
+          ),
         ],
       ),
     ),
@@ -1847,7 +1871,8 @@ class _ServiceReviewsPageState extends State<ServiceReviewsPage> {
                 ),
                 isThreeLine: true,
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => showReviewDetails(context, review, widget.serviceName),
+                onTap: () =>
+                    showReviewDetails(context, review, widget.serviceName),
               ),
             );
           },
@@ -1914,38 +1939,82 @@ class _ServiceDetailPageState extends State<ServiceDetailPage> {
         day,
       );
       if (!mounted) return;
+      // Prethodno odabrani termin ostaje istaknut ako je i dalje slobodan.
+      DateTime? picked = slots
+          .where((slot) => slot.isAvailable && slot.startAt == _selected)
+          .map((slot) => slot.startAt)
+          .firstOrNull;
       final selected = await showDialog<DateTime>(
         context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Odaberite slobodan termin'),
-          content: SizedBox(
-            width: 420,
-            child: slots.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text('Nema slobodnih termina za odabrani datum.'),
-                  )
-                : Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: slots
-                        .map(
-                          (slot) => OutlinedButton(
-                            onPressed: () => Navigator.pop(context, slot),
+        builder: (context) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('Odaberite termin'),
+            content: SizedBox(
+              width: 440,
+              child: slots.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('Salon ne radi na odabrani datum.'),
+                    )
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (!slots.any((slot) => slot.isAvailable))
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 12),
                             child: Text(
-                              '${slot.hour.toString().padLeft(2, '0')}:${slot.minute.toString().padLeft(2, '0')}',
+                              'Svi termini za odabrani datum su zauzeti.',
                             ),
                           ),
-                        )
-                        .toList(),
-                  ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Nazad'),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: slots
+                              .map(
+                                (slot) => _SlotButton(
+                                  slot: slot,
+                                  selected: slot.startAt == picked,
+                                  onSelected: () => setDialogState(
+                                    () => picked = slot.startAt,
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                        ),
+                        const SizedBox(height: 14),
+                        const Wrap(
+                          spacing: 16,
+                          runSpacing: 6,
+                          children: [
+                            _SlotLegend(
+                              color: _pink,
+                              filled: true,
+                              label: 'Odabrano',
+                            ),
+                            _SlotLegend(color: _pink, label: 'Slobodno'),
+                            _SlotLegend(
+                              color: Color(0xffbdbdbd),
+                              label: 'Zauzeto / nedostupno',
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
             ),
-          ],
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Nazad'),
+              ),
+              FilledButton(
+                onPressed: picked == null
+                    ? null
+                    : () => Navigator.pop(context, picked),
+                child: const Text('Potvrdite termin'),
+              ),
+            ],
+          ),
         ),
       );
       if (selected != null && mounted) setState(() => _selected = selected);
@@ -1968,7 +2037,7 @@ class _ServiceDetailPageState extends State<ServiceDetailPage> {
       builder: (context) => AlertDialog(
         title: const Text('Odaberite način plaćanja'),
         content: const Text(
-          'Kartično plaćanje završavate putem Stripea. Plaćanje na mjestu bit će označeno kao plaćeno tek kada se tretman završi.',
+          'Za kartično plaćanje odmah nakon rezervacije otvara se Stripe Checkout. Plaćanje treba završiti u zadanom roku, inače se termin oslobađa. Plaćanje na mjestu bit će označeno kao plaćeno tek kada se tretman završi.',
         ),
         actions: [
           TextButton(
@@ -1991,7 +2060,7 @@ class _ServiceDetailPageState extends State<ServiceDetailPage> {
     if (paymentMethod == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      await BeautyStudioApi.createReservation(
+      final reservation = await BeautyStudioApi.createReservation(
         widget.token,
         widget.service.id,
         _selected!,
@@ -1999,12 +2068,23 @@ class _ServiceDetailPageState extends State<ServiceDetailPage> {
       );
       notifyReservationChanged();
       reservationCreated.value++;
+      var message =
+          'Rezervacija je zaprimljena i čeka potvrdu. Plaćate na mjestu nakon tretmana.';
+      if (paymentMethod == 'Card') {
+        // Stripe Checkout se pokreće direktno iz toka rezervacije.
+        final due = reservation.paymentDueAtUtc;
+        final deadline = due == null ? '' : ' do ${formatDateTime(due)}';
+        try {
+          await launchStripeCheckout(widget.token, reservation.id);
+          message =
+              'Rezervacija je zaprimljena. Završite plaćanje u Stripe Checkoutu$deadline, inače se termin oslobađa.';
+        } on ApiException catch (error) {
+          message =
+              'Rezervacija je zaprimljena, ali plaćanje nije pokrenuto (${error.message}). Pokušajte ponovo iz Mojih termina$deadline.';
+        }
+      }
       if (mounted) {
-        _show(
-          paymentMethod == 'Card'
-              ? 'Rezervacija je zaprimljena. Plaćanje karticom možete pokrenuti u Mojim terminima.'
-              : 'Rezervacija je zaprimljena i čeka potvrdu. Plaćate na mjestu nakon tretmana.',
-        );
+        _show(message);
         Navigator.of(context).pop();
       }
     } on ApiException catch (error) {
@@ -2225,6 +2305,89 @@ class _ServiceDetailPageState extends State<ServiceDetailPage> {
         ),
       ],
     ),
+  );
+}
+
+/// Dugme termina: slobodan termin je moguće odabrati, odabrani je ispunjen,
+/// a zauzet ili prošao termin je prikazan kao onemogućen.
+class _SlotButton extends StatelessWidget {
+  const _SlotButton({
+    required this.slot,
+    required this.selected,
+    required this.onSelected,
+  });
+  final AvailabilitySlot slot;
+  final bool selected;
+  final VoidCallback onSelected;
+
+  String get _time =>
+      '${slot.startAt.hour.toString().padLeft(2, '0')}:${slot.startAt.minute.toString().padLeft(2, '0')}';
+
+  String get _reason => switch (slot.status) {
+    'Occupied' => 'Termin je zauzet',
+    'Past' => 'Termin je prošao',
+    'OutOfRange' => 'Termin je izvan perioda rezervacije',
+    _ => 'Slobodan termin',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final label = Text(
+      _time,
+      style: TextStyle(
+        decoration: slot.isAvailable ? null : TextDecoration.lineThrough,
+        fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+      ),
+    );
+    return Tooltip(
+      message: selected ? 'Odabrani termin' : _reason,
+      child: selected
+          ? FilledButton.icon(
+              onPressed: onSelected,
+              icon: const Icon(Icons.check, size: 18),
+              label: label,
+            )
+          : OutlinedButton(
+              onPressed: slot.isAvailable ? onSelected : null,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _pink,
+                side: BorderSide(
+                  color: slot.isAvailable ? _pink : const Color(0xffe0e0e0),
+                ),
+                disabledForegroundColor: const Color(0xffbdbdbd),
+                disabledBackgroundColor: const Color(0xfff5f5f5),
+              ),
+              child: label,
+            ),
+    );
+  }
+}
+
+class _SlotLegend extends StatelessWidget {
+  const _SlotLegend({
+    required this.color,
+    required this.label,
+    this.filled = false,
+  });
+  final Color color;
+  final String label;
+  final bool filled;
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 14,
+        height: 14,
+        decoration: BoxDecoration(
+          color: filled ? color : null,
+          border: Border.all(color: color),
+          borderRadius: BorderRadius.circular(4),
+        ),
+      ),
+      const SizedBox(width: 6),
+      Text(label, style: const TextStyle(fontSize: 12)),
+    ],
   );
 }
 
@@ -2709,6 +2872,17 @@ class _RemoteImage extends StatelessWidget {
   );
 }
 
+/// Pokreće Stripe Checkout za rezervaciju i otvara ga u pregledniku.
+Future<void> launchStripeCheckout(String token, String reservationId) async {
+  final checkout = await BeautyStudioApi.startCheckout(token, reservationId);
+  if (!await launchUrl(
+    Uri.parse(checkout.url),
+    mode: LaunchMode.externalApplication,
+  )) {
+    throw const ApiException('Stripe Checkout nije moguće otvoriti.');
+  }
+}
+
 class ReservationsPage extends StatefulWidget {
   const ReservationsPage({super.key, required this.token});
   final String token;
@@ -2717,15 +2891,20 @@ class ReservationsPage extends StatefulWidget {
 }
 
 class _ReservationsPageState extends State<ReservationsPage> {
-  late Future<List<ReservationRecord>> _reservations;
+  static const _pageSize = 10;
+  late Future<PagedResult<ReservationRecord>> _reservations;
   final Set<String> _reviewedReservationIds = {};
   var _reservationRevision = 0;
+  // Grupa statusa koja se šalje serveru: 'active' (na čekanju, potvrđeno)
+  // ili 'finished' (završeno, otkazano).
+  var _statusGroup = 'active';
+  var _page = 1;
   Timer? _statusPoller;
 
   @override
   void initState() {
     super.initState();
-    _reservations = BeautyStudioApi.myReservations(widget.token);
+    _reservations = _load();
     reservationChanges.addListener(_reload);
     _statusPoller = Timer.periodic(
       const Duration(seconds: 30),
@@ -2740,8 +2919,17 @@ class _ReservationsPageState extends State<ReservationsPage> {
     super.dispose();
   }
 
+  Future<PagedResult<ReservationRecord>> _load() =>
+      BeautyStudioApi.myReservations(
+        widget.token,
+        statusGroup: _statusGroup,
+        page: _page,
+        pageSize: _pageSize,
+      );
+
+  /// Ponovo učitava prikazanu stranicu s istom grupom statusa.
   Future<void> _reload() async {
-    final reservations = BeautyStudioApi.myReservations(widget.token);
+    final reservations = _load();
     if (mounted) {
       setState(() {
         _reservationRevision++;
@@ -2749,10 +2937,26 @@ class _ReservationsPageState extends State<ReservationsPage> {
       });
     }
     try {
-      await reservations;
+      final result = await reservations;
+      // Ako je stranica nakon promjene ostala prazna, prikazuje se posljednja postojeća.
+      if (mounted && result.items.isEmpty && _page > result.pageCount) {
+        _goToPage(result.pageCount);
+      }
     } on ApiException {
       // FutureBuilder shows the request error while this listener stays safe.
     }
+  }
+
+  void _goToPage(int page) {
+    _page = page;
+    _reload();
+  }
+
+  void _selectGroup(String group) {
+    if (group == _statusGroup) return;
+    _statusGroup = group;
+    _page = 1;
+    _reload();
   }
 
   Future<void> _cancel(ReservationRecord item) async {
@@ -2764,23 +2968,8 @@ class _ReservationsPageState extends State<ReservationsPage> {
     );
     if (reason == null || !mounted) return;
     try {
-      final cancelled = await BeautyStudioApi.cancelReservation(
-        widget.token,
-        item.id,
-        reason,
-      );
-      final displayedReservations = await _reservations;
-      if (!mounted) return;
-      setState(() {
-        _reservationRevision++;
-        _reservations = Future.value(
-          displayedReservations
-              .map(
-                (current) => current.id == cancelled.id ? cancelled : current,
-              )
-              .toList(),
-        );
-      });
+      await BeautyStudioApi.cancelReservation(widget.token, item.id, reason);
+      // Otkazana rezervacija prelazi u grupu završenih, pa se stranica učitava ponovo.
       notifyReservationChanged();
     } on ApiException catch (error) {
       if (mounted) {
@@ -2788,6 +2977,7 @@ class _ReservationsPageState extends State<ReservationsPage> {
           context,
         ).showSnackBar(SnackBar(content: Text(error.message)));
       }
+      await _reload();
     }
   }
 
@@ -2884,17 +3074,8 @@ class _ReservationsPageState extends State<ReservationsPage> {
     );
     if (accepted != true) return;
     try {
-      final checkout = await BeautyStudioApi.startCheckout(
-        widget.token,
-        item.id,
-      );
+      await launchStripeCheckout(widget.token, item.id);
       await _reload();
-      if (!await launchUrl(
-        Uri.parse(checkout.url),
-        mode: LaunchMode.externalApplication,
-      )) {
-        throw const ApiException('Stripe Checkout nije moguće otvoriti.');
-      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -2921,11 +3102,16 @@ class _ReservationsPageState extends State<ReservationsPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              payment.status == 'Paid'
-                  ? 'Plaćanje je evidentirano: ${payment.amount.toStringAsFixed(2)} ${payment.currency.toUpperCase()}.'
-                  : 'Plaćanje još nije završeno.',
-            ),
+            content: Text(switch (payment.status) {
+              'Paid' =>
+                'Plaćanje je evidentirano: ${payment.amount.toStringAsFixed(2)} ${payment.currency.toUpperCase()}.',
+              'NotStarted' =>
+                'Plaćanje još nije pokrenuto. Odaberite „Platite” da otvorite Stripe Checkout.',
+              'Expired' =>
+                'Stripe sesija je istekla bez uplate. Plaćanje možete pokrenuti ponovo.',
+              'Failed' => 'Plaćanje nije uspjelo. Pokušajte ponovo.',
+              _ => 'Plaćanje još nije završeno.',
+            }),
           ),
         );
       }
@@ -2937,6 +3123,26 @@ class _ReservationsPageState extends State<ReservationsPage> {
       }
     }
   }
+
+  Widget _groupSelector() => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 20),
+    child: SegmentedButton<String>(
+      segments: const [
+        ButtonSegment(
+          value: 'active',
+          icon: Icon(Icons.event_available_outlined),
+          label: Text('Aktivne'),
+        ),
+        ButtonSegment(
+          value: 'finished',
+          icon: Icon(Icons.history),
+          label: Text('Završene'),
+        ),
+      ],
+      selected: {_statusGroup},
+      onSelectionChanged: (value) => _selectGroup(value.first),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => Column(
@@ -2971,9 +3177,11 @@ class _ReservationsPageState extends State<ReservationsPage> {
           style: TextStyle(color: Color(0xff777777)),
         ),
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: 12),
+      _groupSelector(),
+      const SizedBox(height: 12),
       Expanded(
-        child: FutureBuilder<List<ReservationRecord>>(
+        child: FutureBuilder<PagedResult<ReservationRecord>>(
           key: ValueKey(_reservationRevision),
           future: _reservations,
           builder: (context, snapshot) {
@@ -2988,134 +3196,171 @@ class _ReservationsPageState extends State<ReservationsPage> {
                 ),
               );
             }
-            if (snapshot.data!.isEmpty) {
+            final result = snapshot.data!;
+            if (result.items.isEmpty) {
               return RefreshIndicator(
                 onRefresh: _reload,
                 child: ListView(
-                  children: const [
-                    SizedBox(height: 150),
-                    Center(child: Text('Još nemate rezervisanih termina.')),
+                  children: [
+                    const SizedBox(height: 150),
+                    Center(
+                      child: Text(
+                        _statusGroup == 'active'
+                            ? 'Nemate aktivnih rezervacija.'
+                            : 'Nemate završenih ni otkazanih rezervacija.',
+                      ),
+                    ),
                   ],
                 ),
               );
             }
-            return RefreshIndicator(
-              onRefresh: _reload,
-              child: ListView.separated(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-                itemCount: snapshot.data!.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 12),
-                itemBuilder: (context, index) {
-                  final item = snapshot.data![index];
-                  final cancellable =
-                      item.status == 'Pending' || item.status == 'Confirmed';
-                  final canReview =
-                      item.status.split('|').first == 'Completed' &&
-                      !item.hasReview &&
-                      !_reviewedReservationIds.contains(item.id);
-                  final isCardPayment = item.paymentMethod == 'Card';
-                  return Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(18),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.serviceName,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(formatDateTime(item.startAtUtc)),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Način plaćanja: ${isCardPayment ? 'Kartično' : 'Na mjestu'}',
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            children: [
-                              Chip(
-                                backgroundColor: statusColor(
-                                  item.status,
-                                ).withValues(alpha: .12),
-                                label: Text(reservationStatusLabel(item)),
-                              ),
-                              Chip(
-                                label: Text(
-                                  paymentStatusLabel(item.paymentStatus),
-                                ),
-                              ),
-                            ],
-                          ),
-                          Text(
-                            'Cijena: ${item.totalAmount.toStringAsFixed(2)} KM · Plaćeno: ${item.paidAmount.toStringAsFixed(2)} KM',
-                          ),
-                          if (item.isPaid && item.remainingAmount > 0)
-                            Text(
-                              'Preostalo na mjestu: ${item.remainingAmount.toStringAsFixed(2)} KM',
-                            ),
-                          if (item.cancellationReason != null)
-                            Text('Razlog: ${item.cancellationReason!}'),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: Wrap(
-                              spacing: 4,
-                              children: [
-                                TextButton.icon(
-                                  onPressed: () => Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) =>
-                                          ReservationDetailPage(item: item),
-                                    ),
-                                  ),
-                                  icon: const Icon(Icons.visibility_outlined),
-                                  label: const Text('Detalji'),
-                                ),
-                                if (cancellable)
-                                  TextButton(
-                                    onPressed: () => _cancel(item),
-                                    child: const Text('Otkažite termin'),
-                                  ),
-                                if (cancellable &&
-                                    isCardPayment &&
-                                    !item.isPaid &&
-                                    item.paymentStatus != 'RefundPending' &&
-                                    item.paymentStatus != 'Refunded')
-                                  TextButton.icon(
-                                    onPressed: () => _pay(item),
-                                    icon: const Icon(Icons.payment_outlined),
-                                    label: const Text('Platite'),
-                                  ),
-                                if (cancellable &&
-                                    isCardPayment &&
-                                    !item.isPaid)
-                                  TextButton(
-                                    onPressed: () => _verifyPayment(item),
-                                    child: const Text('Provjerite plaćanje'),
-                                  ),
-                                if (canReview)
-                                  FilledButton.tonal(
-                                    onPressed: () => _review(item),
-                                    child: const Text('Ostavite recenziju'),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
+            return Column(
+              children: [
+                Expanded(
+                  child: RefreshIndicator(
+                    onRefresh: _reload,
+                    child: ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                      itemCount: result.items.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 12),
+                      itemBuilder: (context, index) =>
+                          _reservationCard(result.items[index]),
                     ),
-                  );
-                },
-              ),
+                  ),
+                ),
+                PageControls(
+                  page: result.page,
+                  pageCount: result.pageCount,
+                  total: result.total,
+                  onPage: _goToPage,
+                ),
+              ],
             );
           },
         ),
       ),
     ],
   );
+
+  Widget _reservationCard(ReservationRecord item) {
+    final active = item.status == 'Pending' || item.status == 'Confirmed';
+    // Isto pravilo kao na serveru: otkazivanje samo prije početka tretmana.
+    final cancellable = item.clientCanCancel;
+    final canReview =
+        item.status.split('|').first == 'Completed' &&
+        !item.hasReview &&
+        !_reviewedReservationIds.contains(item.id);
+    final isCardPayment = item.paymentMethod == 'Card';
+    final refundState =
+        item.paymentStatus == 'RefundPending' ||
+        item.paymentStatus == 'Refunded' ||
+        item.paymentStatus == 'PartiallyRefunded';
+    final due = item.paymentDueAtUtc;
+    final payable =
+        active &&
+        isCardPayment &&
+        !item.isPaid &&
+        !refundState &&
+        item.endAtUtc.isAfter(DateTime.now()) &&
+        (due == null || due.isAfter(DateTime.now()));
+    // Provjera ima smisla samo ako je plaćanje pokrenuto (postoji Stripe sesija).
+    final canVerify =
+        isCardPayment && !item.isPaid && item.hasPaymentAttempt && active;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              item.serviceName,
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            Text(formatDateTime(item.startAtUtc)),
+            const SizedBox(height: 6),
+            Text('Način plaćanja: ${isCardPayment ? 'Kartično' : 'Na mjestu'}'),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                Chip(
+                  backgroundColor: statusColor(
+                    item.status,
+                  ).withValues(alpha: .12),
+                  label: Text(reservationStatusLabel(item)),
+                ),
+                Chip(label: Text(paymentStatusLabel(item.paymentStatus))),
+              ],
+            ),
+            Text(
+              'Cijena: ${item.totalAmount.toStringAsFixed(2)} KM · Plaćeno: ${item.paidAmount.toStringAsFixed(2)} KM',
+            ),
+            if (item.isPaid && item.remainingAmount > 0)
+              Text(
+                'Preostalo na mjestu: ${item.remainingAmount.toStringAsFixed(2)} KM',
+              ),
+            if (payable && due != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Rok za plaćanje: ${formatDateTime(due)} – nakon toga se neplaćeni termin oslobađa.',
+                  style: const TextStyle(color: _pink),
+                ),
+              ),
+            if (active && !cancellable)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  'Tretman je počeo – otkazivanje više nije moguće.',
+                  style: TextStyle(color: Color(0xff777777)),
+                ),
+              ),
+            if (item.cancellationReason != null)
+              Text('Razlog: ${item.cancellationReason!}'),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Wrap(
+                spacing: 4,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ReservationDetailPage(item: item),
+                      ),
+                    ),
+                    icon: const Icon(Icons.visibility_outlined),
+                    label: const Text('Detalji'),
+                  ),
+                  if (cancellable)
+                    TextButton(
+                      onPressed: () => _cancel(item),
+                      child: const Text('Otkažite termin'),
+                    ),
+                  if (payable)
+                    TextButton.icon(
+                      onPressed: () => _pay(item),
+                      icon: const Icon(Icons.payment_outlined),
+                      label: const Text('Platite'),
+                    ),
+                  if (canVerify)
+                    TextButton(
+                      onPressed: () => _verifyPayment(item),
+                      child: const Text('Provjerite plaćanje'),
+                    ),
+                  if (canReview)
+                    FilledButton.tonal(
+                      onPressed: () => _review(item),
+                      child: const Text('Ostavite recenziju'),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class ReservationDetailPage extends StatelessWidget {
@@ -3192,23 +3437,31 @@ class StaffReservationsPage extends StatefulWidget {
 }
 
 class _StaffReservationsPageState extends State<StaffReservationsPage> {
+  static const _pageSize = 20;
   List<StaffReservationRecord> _reservations = const [];
   var _loading = true;
   String? _error;
+  // Filteri i stranica šalju se API-ju; server vraća samo traženu stranicu.
   String _query = '';
   String _statusFilter = 'Sve';
   DateTime? _dateFilter;
+  var _page = 1;
+  var _total = 0;
+  var _pageCount = 1;
   var _reservationRevision = 0;
+  var _requestId = 0;
   Timer? _statusPoller;
+  Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
     reservationChanges.addListener(_reload);
     _reload();
+    // Periodično osvježavanje ponovo učitava prikazanu stranicu s istim filterima.
     _statusPoller = Timer.periodic(
       const Duration(seconds: 30),
-      (_) => _reload(),
+      (_) => _reload(showLoading: false),
     );
   }
 
@@ -3216,35 +3469,62 @@ class _StaffReservationsPageState extends State<StaffReservationsPage> {
   void dispose() {
     reservationChanges.removeListener(_reload);
     _statusPoller?.cancel();
+    _searchDebounce?.cancel();
     super.dispose();
   }
 
-  Future<void> _reload() async {
-    if (mounted) {
+  Future<void> _reload({bool showLoading = true}) async {
+    final request = ++_requestId;
+    if (mounted && showLoading) {
       setState(() {
         _loading = true;
         _error = null;
       });
     }
     try {
-      final reservations = await BeautyStudioApi.staffReservations(
+      final result = await BeautyStudioApi.staffReservations(
         widget.token,
+        page: _page,
+        pageSize: _pageSize,
+        search: _query,
+        status: _statusFilter == 'Sve' ? null : _statusFilter,
+        date: _dateFilter,
       );
-      if (mounted) {
-        setState(() {
-          _reservations = reservations;
-          _loading = false;
-          _reservationRevision++;
-        });
+      // Odgovor starijeg zahtjeva (npr. prije promjene filtera) se zanemaruje.
+      if (!mounted || request != _requestId) return;
+      if (result.items.isEmpty && _page > result.pageCount) {
+        _page = result.pageCount;
+        await _reload(showLoading: showLoading);
+        return;
       }
+      setState(() {
+        _reservations = result.items;
+        _total = result.total;
+        _pageCount = result.pageCount;
+        _loading = false;
+        _error = null;
+        _reservationRevision++;
+      });
     } on ApiException catch (error) {
-      if (mounted) {
+      if (mounted && request == _requestId) {
         setState(() {
           _error = error.message;
           _loading = false;
         });
       }
     }
+  }
+
+  /// Promjena filtera vraća prikaz na prvu stranicu i ponovo pita server.
+  void _applyFilters(VoidCallback change) {
+    setState(change);
+    _page = 1;
+    _reload();
+  }
+
+  void _goToPage(int page) {
+    _page = page;
+    _reload();
   }
 
   Future<void> _changeStatus(StaffReservationRecord item, String target) async {
@@ -3332,23 +3612,6 @@ class _StaffReservationsPageState extends State<StaffReservationsPage> {
     ];
   }
 
-  List<StaffReservationRecord> get _visibleReservations =>
-      _reservations.where((item) {
-        final matchesQuery =
-            _query.trim().isEmpty ||
-            '${item.clientName} ${item.clientEmail} ${item.serviceName}'
-                .toLowerCase()
-                .contains(_query.trim().toLowerCase());
-        final matchesStatus =
-            _statusFilter == 'Sve' || item.status == _statusFilter;
-        final matchesDate =
-            _dateFilter == null ||
-            (item.startAtUtc.year == _dateFilter!.year &&
-                item.startAtUtc.month == _dateFilter!.month &&
-                item.startAtUtc.day == _dateFilter!.day);
-        return matchesQuery && matchesStatus && matchesDate;
-      }).toList();
-
   Future<void> _chooseDateFilter() async {
     final selected = await showDatePicker(
       context: context,
@@ -3356,7 +3619,9 @@ class _StaffReservationsPageState extends State<StaffReservationsPage> {
       firstDate: DateTime(2020),
       lastDate: DateTime(2100),
     );
-    if (selected != null && mounted) setState(() => _dateFilter = selected);
+    if (selected != null && mounted) {
+      _applyFilters(() => _dateFilter = selected);
+    }
   }
 
   Widget _table(List<StaffReservationRecord> items) => SingleChildScrollView(
@@ -3442,7 +3707,7 @@ class _StaffReservationsPageState extends State<StaffReservationsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final visible = _visibleReservations;
+    final visible = _reservations;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -3491,7 +3756,14 @@ class _StaffReservationsPageState extends State<StaffReservationsPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
           child: TextField(
-            onChanged: (value) => setState(() => _query = value),
+            onChanged: (value) {
+              _query = value;
+              _searchDebounce?.cancel();
+              _searchDebounce = Timer(
+                const Duration(milliseconds: 350),
+                () => _applyFilters(() {}),
+              );
+            },
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search),
               labelText: 'Pretražite klijenta, email ili uslugu',
@@ -3512,7 +3784,8 @@ class _StaffReservationsPageState extends State<StaffReservationsPage> {
                     status == 'Sve' ? 'Svi statusi' : statusLabel(status),
                   ),
                   selected: _statusFilter == status,
-                  onSelected: (_) => setState(() => _statusFilter = status),
+                  onSelected: (_) =>
+                      _applyFilters(() => _statusFilter = status),
                 ),
               ),
               OutlinedButton.icon(
@@ -3526,7 +3799,7 @@ class _StaffReservationsPageState extends State<StaffReservationsPage> {
               ),
               if (_dateFilter != null)
                 TextButton(
-                  onPressed: () => setState(() => _dateFilter = null),
+                  onPressed: () => _applyFilters(() => _dateFilter = null),
                   child: const Text('Uklonite datum'),
                 ),
             ],
@@ -3653,6 +3926,13 @@ class _StaffReservationsPageState extends State<StaffReservationsPage> {
                   ),
                 ),
         ),
+        if (!_loading && _error == null && _total > 0)
+          PageControls(
+            page: _page,
+            pageCount: _pageCount,
+            total: _total,
+            onPage: _goToPage,
+          ),
       ],
     );
   }
